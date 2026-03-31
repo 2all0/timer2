@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual Pomodoro Timer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&family=Pretendard:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Pretendard', sans-serif;
+            background: #f8fafc;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+        }
+        .timer-card {
+            background: white;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.08);
+            border-radius: 48px;
+            width: 90%;
+            max-width: 420px;
+            padding: 2.5rem;
+            text-align: center;
+            border: 1px solid #f1f5f9;
+        }
+        .visual-timer-container {
+            position: relative;
+            width: 280px;
+            height: 280px;
+            margin: 0 auto 1.5rem;
+        }
+        .digital-font {
+            font-family: 'JetBrains+Mono', monospace;
+        }
+        /* SVG Circle Styles */
+        .timer-svg {
+            /* 12 o'clock start is achieved by -90deg rotation */
+            transform: rotate(-90deg);
+        }
+        .timer-progress {
+            fill: #ff4d4d;
+            transition: d 0.2s linear;
+        }
+        .timer-center-knob {
+            fill: white;
+            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.05));
+        }
+        .pulse-warning {
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+        .alarm-active {
+            animation: shake 0.5s infinite;
+            background-color: #fff1f1 !important;
+        }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-3px); }
+            75% { transform: translateX(3px); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="timer-card">
+        <!-- Digital Timer at the Top (Replaced Pomodoro text) -->
+        <div id="digital-header" class="mb-6 py-2 bg-gray-50 rounded-2xl border border-gray-100">
+            <span id="timer-display" class="digital-font text-5xl font-bold text-gray-800 tracking-tighter transition-all duration-300">25:00</span>
+        </div>
+
+        <!-- Visual Timer Area -->
+        <div class="visual-timer-container">
+            <svg viewBox="0 0 100 100" class="timer-svg w-full h-full">
+                <!-- Background Circle -->
+                <circle cx="50" cy="50" r="48" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="0.5" />
+                
+                <!-- Tick Marks (Every 5 mins) -->
+                <g stroke="#cbd5e1" stroke-width="1">
+                    <line x1="50" y1="2" x2="50" y2="8" />
+                    <line x1="50" y1="92" x2="50" y2="98" />
+                    <line x1="2" y1="50" x2="8" y2="50" />
+                    <line x1="92" y1="50" x2="98" y2="50" />
+                </g>
+
+                <!-- Red Progress (Fills clockwise from 12) -->
+                <path id="timer-path" class="timer-progress" d="M 50 50 L 50 2 A 48 48 0 1 1 50 2 Z" />
+                
+                <!-- Center Dial Decoration -->
+                <circle cx="50" cy="50" r="10" class="timer-center-knob" />
+                <circle cx="50" cy="50" r="1.5" fill="#cbd5e1" />
+            </svg>
+        </div>
+
+        <p id="status-msg" class="text-xs font-bold text-gray-400 mb-6 h-4 tracking-wide uppercase">&nbsp;</p>
+
+        <!-- Time Settings -->
+        <div class="flex justify-center items-center gap-4 mb-8">
+            <div class="bg-slate-50 px-4 py-2 rounded-2xl flex items-center gap-2 border border-transparent focus-within:border-red-200">
+                <input type="number" id="input-min" value="25" min="0" max="99" class="w-10 bg-transparent text-center text-lg font-bold text-gray-700 outline-none">
+                <span class="text-gray-300 font-bold">m</span>
+            </div>
+            <div class="bg-slate-50 px-4 py-2 rounded-2xl flex items-center gap-2 border border-transparent focus-within:border-red-200">
+                <input type="number" id="input-sec" value="0" min="0" max="59" class="w-10 bg-transparent text-center text-lg font-bold text-gray-700 outline-none">
+                <span class="text-gray-300 font-bold">s</span>
+            </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="space-y-3">
+            <div class="flex gap-3">
+                <button id="start-btn" class="flex-1 bg-gray-900 hover:bg-black text-white font-bold py-4 rounded-2xl transition-all active:scale-95 shadow-xl shadow-gray-200">
+                    시작하기
+                </button>
+                <button id="reset-btn" class="px-6 bg-gray-100 hover:bg-gray-200 text-gray-500 font-bold py-4 rounded-2xl transition-all active:scale-95">
+                    초기화
+                </button>
+            </div>
+            
+            <!-- Alarm Stop Button -->
+            <button id="stop-alarm-btn" class="hidden w-full bg-red-500 hover:bg-red-600 text-white font-black py-5 rounded-2xl shadow-xl shadow-red-200 transition-all active:scale-95">
+                🔔 알람 종료
+            </button>
+        </div>
+    </div>
+
+    <script>
+        let totalSeconds = 1500;
+        let timeLeft = 1500;
+        let timerId = null;
+        let isRunning = false;
+        let alarmInterval = null;
+
+        const display = document.getElementById('timer-display');
+        const digitalHeader = document.getElementById('digital-header');
+        const inputMin = document.getElementById('input-min');
+        const inputSec = document.getElementById('input-sec');
+        const startBtn = document.getElementById('start-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        const stopAlarmBtn = document.getElementById('stop-alarm-btn');
+        const statusMsg = document.getElementById('status-msg');
+        const path = document.getElementById('timer-path');
+        const card = document.querySelector('.timer-card');
+
+        // Audio Context
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) audioCtx = new AudioCtx();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playTone(freq, duration, type = 'sine', vol = 0.1) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function playMelody() {
+            const now = audioCtx.currentTime;
+            const notes = [392.00, 523.25, 659.25, 783.99]; 
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, now + (i * 0.12));
+                gain.gain.setValueAtTime(0.08, now + (i * 0.12));
+                gain.gain.exponentialRampToValueAtTime(0.01, now + (i * 0.12) + 0.5);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now + (i * 0.12));
+                osc.stop(now + (i * 0.12) + 0.5);
+            });
+        }
+
+        /**
+         * 12시 방향에서 시작하여 시계방향으로 채워지는 파이 모양 계산
+         * SVG coordinate system is rotated -90deg in CSS, 
+         * so 0 angle here corresponds to the top (12 o'clock).
+         */
+        function updateVisual(percent) {
+            if (percent <= 0) {
+                path.setAttribute('d', '');
+                return;
+            }
+            if (percent >= 1) {
+                // Full circle path
+                path.setAttribute('d', 'M 50 50 L 50 2 A 48 48 0 1 1 49.99 2 Z');
+                return;
+            }
+            const angle = percent * 360;
+            const radians = (angle - 90) * Math.PI / 180;
+            const x = 50 + 48 * Math.cos(radians);
+            const y = 50 + 48 * Math.sin(radians);
+            const largeArc = angle <= 180 ? 0 : 1;
+            
+            // Draw pie: Center -> Top -> Arc -> Center
+            const d = `M 50 50 L 50 2 A 48 48 0 ${largeArc} 1 ${x} ${y} Z`;
+            path.setAttribute('d', d);
+        }
+
+        function formatTime(s) {
+            const min = Math.floor(s / 60);
+            const sec = s % 60;
+            return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+        }
+
+        function updateDisplay() {
+            display.textContent = formatTime(timeLeft);
+            const percent = timeLeft / (totalSeconds || 1);
+            updateVisual(percent);
+
+            // Warning visual feedback
+            if (timeLeft <= 10 && isRunning) {
+                display.classList.add('text-red-500');
+                display.classList.add('pulse-warning');
+                statusMsg.textContent = "곧 종료됩니다!";
+                statusMsg.classList.add('text-red-500');
+            } else if (timeLeft <= 60 && isRunning) {
+                display.classList.add('text-orange-500');
+                statusMsg.textContent = "1분 전입니다.";
+                statusMsg.classList.add('text-orange-500');
+            } else {
+                display.classList.remove('text-red-500', 'text-orange-500', 'pulse-warning');
+                statusMsg.classList.remove('text-red-500', 'text-orange-500');
+                statusMsg.innerHTML = "&nbsp;";
+            }
+        }
+
+        function startTimer() {
+            initAudio();
+            if (isRunning) {
+                clearInterval(timerId);
+                isRunning = false;
+                startBtn.textContent = '다시 시작';
+                startBtn.classList.replace('bg-gray-700', 'bg-gray-900');
+            } else {
+                if (!timerId) {
+                    const m = parseInt(inputMin.value) || 0;
+                    const s = parseInt(inputSec.value) || 0;
+                    totalSeconds = m * 60 + s;
+                    timeLeft = totalSeconds;
+                }
+                
+                if (timeLeft <= 0) return;
+
+                isRunning = true;
+                startBtn.textContent = '일시 정지';
+                startBtn.classList.replace('bg-gray-900', 'bg-gray-700');
+                
+                timerId = setInterval(() => {
+                    timeLeft--;
+                    updateDisplay();
+
+                    if (timeLeft === 60) playTone(523.25, 0.5, 'sine', 0.1); 
+                    if (timeLeft === 10) playTone(880, 0.15, 'square', 0.05); 
+
+                    if (timeLeft <= 0) {
+                        clearInterval(timerId);
+                        finish();
+                    }
+                }, 1000);
+            }
+        }
+
+        function finish() {
+            timerId = null;
+            isRunning = false;
+            updateDisplay();
+
+            card.classList.add('alarm-active');
+            stopAlarmBtn.classList.remove('hidden');
+            startBtn.classList.add('hidden');
+            resetBtn.classList.add('hidden');
+            statusMsg.textContent = "학습 완료! 수고하셨습니다.";
+
+            playMelody();
+            alarmInterval = setInterval(playMelody, 2500);
+            
+            setTimeout(stopAlarm, 60000);
+        }
+
+        function stopAlarm() {
+            clearInterval(alarmInterval);
+            card.classList.remove('alarm-active');
+            stopAlarmBtn.classList.add('hidden');
+            startBtn.classList.remove('hidden');
+            resetBtn.classList.remove('hidden');
+            resetTimer();
+        }
+
+        function resetTimer() {
+            clearInterval(timerId);
+            timerId = null;
+            isRunning = false;
+            const m = parseInt(inputMin.value) || 0;
+            const s = parseInt(inputSec.value) || 0;
+            totalSeconds = m * 60 + s;
+            timeLeft = totalSeconds;
+            startBtn.textContent = '시작하기';
+            startBtn.classList.replace('bg-gray-700', 'bg-gray-900');
+            updateDisplay();
+        }
+
+        startBtn.addEventListener('click', startTimer);
+        resetBtn.addEventListener('click', resetTimer);
+        stopAlarmBtn.addEventListener('click', stopAlarm);
+
+        [inputMin, inputSec].forEach(inp => {
+            inp.addEventListener('input', () => {
+                if (!isRunning) resetTimer();
+            });
+        });
+
+        resetTimer();
+    </script>
+</body>
+</html>
